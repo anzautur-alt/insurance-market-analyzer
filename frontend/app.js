@@ -140,68 +140,18 @@ const ui = {
                     <line x1="12" y1="8" x2="12" y2="12"/>
                     <line x1="12" y1="16" x2="12.01" y2="16"/>
                 </svg>
-                <span>${message}</span>
+                <span>${InsuranceUI.escapeHtml(message)}</span>
             </div>
         `;
         this.showResults(html);
     },
     
     renderTextAnalysis(analysis) {
-        return `
-            ${this.renderResultBlock('Сильные стороны', analysis.strengths, 'strengths')}
-            ${this.renderResultBlock('Слабые стороны', analysis.weaknesses, 'weaknesses')}
-            ${this.renderResultBlock('Уникальные предложения', analysis.unique_offers, 'unique')}
-            ${this.renderResultBlock('Рекомендации', analysis.recommendations, 'recommendations')}
-            ${analysis.summary ? `
-                <div class="result-block result-summary">
-                    <h3>
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                            <polyline points="14 2 14 8 20 8"/>
-                        </svg>
-                        Резюме
-                    </h3>
-                    <p>${analysis.summary}</p>
-                </div>
-            ` : ''}
-        `;
+        return InsuranceUI.renderText(analysis);
     },
-    
+
     renderImageAnalysis(analysis) {
-        const scorePercent = (analysis.visual_style_score / 10) * 100;
-        
-        return `
-            <div class="result-block">
-                <h3>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
-                        <circle cx="8.5" cy="8.5" r="1.5"/>
-                        <polyline points="21 15 16 10 5 21"/>
-                    </svg>
-                    Описание изображения
-                </h3>
-                <p>${analysis.description}</p>
-            </div>
-            
-            <div class="result-block">
-                <h3>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-                    </svg>
-                    Оценка визуального стиля
-                </h3>
-                <div class="score-display">
-                    <span class="score-value">${analysis.visual_style_score}/10</span>
-                    <div class="score-bar">
-                        <div class="score-fill" style="width: ${scorePercent}%"></div>
-                    </div>
-                </div>
-                <p>${analysis.visual_style_analysis}</p>
-            </div>
-            
-            ${this.renderResultBlock('Маркетинговые инсайты', analysis.marketing_insights, 'insights')}
-            ${this.renderResultBlock('Рекомендации', analysis.recommendations, 'recommendations')}
-        `;
+        return InsuranceUI.renderImage(analysis);
     },
     
     renderParsedContent(data) {
@@ -222,7 +172,7 @@ const ui = {
                 <div class="value">${parsed.first_paragraph || 'Не найден'}</div>
             </div>
             
-            ${parsed.analysis ? this.renderTextAnalysis(parsed.analysis) : ''}
+            ${parsed.analysis ? InsuranceUI.renderAuto(parsed.analysis) : ''}
         `;
     },
     

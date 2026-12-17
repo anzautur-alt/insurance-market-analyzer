@@ -28,33 +28,16 @@ def build_exe():
         sys.exit(1)
     
     # Имя приложения
-    app_name = "CompetitorMonitor"
+    app_name = "competitionmonitor"
     
-    # Параметры PyInstaller
+    spec_file = current_dir / "competitionmonitor.spec"
     pyinstaller_args = [
-        "pyinstaller",
-        "--name", app_name,
-        "--onefile",           # Один .exe файл
-        "--windowed",          # Без консоли
-        "--noconfirm",         # Перезаписывать без подтверждения
-        "--clean",             # Очистить кеш
-        
-        # Иконка (если есть)
-        # "--icon", "icon.ico",
-        
-        # Добавляем файлы
-        "--add-data", f"styles.py{os.pathsep}.",
-        "--add-data", f"api_client.py{os.pathsep}.",
-        
-        # Скрытые импорты
-        "--hidden-import", "PyQt6",
-        "--hidden-import", "PyQt6.QtCore",
-        "--hidden-import", "PyQt6.QtWidgets",
-        "--hidden-import", "PyQt6.QtGui",
-        "--hidden-import", "requests",
-        
-        # Главный файл
-        "main.py"
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--noconfirm",
+        "--clean",
+        str(spec_file),
     ]
     
     print(f"\n🚀 Запуск сборки: {app_name}.exe")
@@ -88,7 +71,7 @@ def clean():
     current_dir = Path(__file__).parent
     
     dirs_to_remove = ["build", "dist", "__pycache__"]
-    files_to_remove = ["*.spec"]
+    files_to_remove = []
     
     print("🧹 Очистка артефактов сборки...")
     

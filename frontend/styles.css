@@ -836,3 +836,45 @@ input[type="text"]::placeholder {
     flex-shrink: 0;
 }
 
+/* === Insurance analysis tables === */
+.table-wrap {
+    overflow-x: auto;
+}
+
+.tariff-table,
+.criteria-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+}
+
+.tariff-table th,
+.tariff-table td,
+.criteria-table th,
+.criteria-table td {
+    border: 1px solid var(--border-light);
+    padding: 8px 10px;
+    text-align: left;
+    vertical-align: top;
+}
+
+.tariff-table th,
+.criteria-table th {
+    background: var(--bg-hover);
+    color: var(--text-secondary);
+}
+
+.meta-grid {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 8px 16px;
+}
+
+.meta-grid dt {
+    color: var(--text-muted);
+}
+
+.meta-grid dd {
+    margin: 0;
+}
+

@@ -1,15 +1,18 @@
 """
 API клиент для связи с backend
 """
+import os
 import requests
 from typing import Optional, Dict, Any
 import base64
+
+_DEFAULT_BASE = os.environ.get("DESKTOP_API_BASE_URL", "http://localhost:8000").rstrip("/")
 
 
 class APIClient:
     """Клиент для работы с API backend"""
     
-    def __init__(self, base_url: str = "http://localhost:8000"):
+    def __init__(self, base_url: str = _DEFAULT_BASE):
         self.base_url = base_url
         self.timeout = 120  # 2 минуты для долгих операций
     

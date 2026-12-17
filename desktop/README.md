@@ -1,4 +1,4 @@
-# 🖥️ Мониторинг конкурентов - Desktop App
+# AI Insurance Market Analyzer — Desktop
 
 Десктопное приложение на PyQt6, полностью повторяющее функционал веб-интерфейса.
 
@@ -38,7 +38,7 @@ cd desktop
 python build.py
 ```
 
-После сборки файл `CompetitorMonitor.exe` будет в папке `dist/`.
+После сборки файл `competitionmonitor.exe` будет в папке `dist/`.
 
 ### Очистка артефактов сборки
 

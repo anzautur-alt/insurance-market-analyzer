@@ -1,12 +1,20 @@
 # -*- mode: python ; coding: utf-8 -*-
-
+# AI Insurance Market Analyzer — PyInstaller spec (TASK-05)
 
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
     datas=[('styles.py', '.'), ('api_client.py', '.')],
-    hiddenimports=['PyQt6', 'PyQt6.QtCore', 'PyQt6.QtWidgets', 'PyQt6.QtGui', 'requests'],
+    hiddenimports=[
+        'PyQt6',
+        'PyQt6.QtCore',
+        'PyQt6.QtWidgets',
+        'PyQt6.QtGui',
+        'requests',
+        'urllib3',
+        'certifi',
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -22,7 +30,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='CompetitorMonitor',
+    name='competitionmonitor',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

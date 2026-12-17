@@ -59,7 +59,8 @@ http://localhost:8000
 | GET | `/` | Главная страница (веб-интерфейс) |
 | POST | `/analyze_text` | Анализ текста конкурента |
 | POST | `/analyze_image` | Анализ изображения конкурента |
-| POST | `/parse_demo` | Парсинг и анализ сайта по URL |
+| POST | `/parse_demo` | Парсинг (Selenium) и анализ сайта по URL |
+| GET | `/competitor_sites` | URL продуктовых страниц трёх конкурентов (квартира/дом) |
 | GET | `/history` | Получение истории запросов |
 | DELETE | `/history` | Очистка истории запросов |
 | GET | `/health` | Проверка работоспособности |
@@ -224,7 +225,8 @@ curl -X GET "http://localhost:8000/health"
 {
   "status": "healthy",
   "service": "Competitor Monitor",
-  "version": "1.0.0"
+  "version": "1.0.0",
+  "prompts_version": "1.1"
 }
 ```
 
@@ -260,18 +262,27 @@ curl -X GET "http://localhost:8000/health"
 
 **Максимальный размер:** 10MB (рекомендуется до 4MB для быстрой обработки)
 
-### Парсинг веб-страниц
+### Парсинг веб-страниц (Selenium)
+
+Реализация: `backend/services/parser_service.py`, конфигурация конкурентов: `backend/competitor_sites.py`.
+
+| Компания | Квартира | Загородный дом |
+|----------|----------|----------------|
+| РЕСО-Гарантия | https://reso.ru/individual/property/flat/ | https://reso.ru/individual/property/reso-dom/ |
+| Ингосстрах | https://www.ingos.ru/property/flat | https://www.ingos.ru/property/house |
+| АльфаСтрахование | https://www.alfastrah.ru/individuals/housing/flat/ | https://www.alfastrah.ru/individuals/housing/house/ |
 
 Автоматически извлекаемые элементы:
-- `<title>` — заголовок страницы
-- `<h1>` — главный заголовок
-- Первый значимый `<p>` — первый абзац (минимум 50 символов)
+- `<title>`, `<h1>`, первый абзац `<p>` (≥ 50 символов)
+- PNG-скриншот viewport 1920×1080 (headless Chrome)
 
 **Особенности:**
-- Автоматическое добавление протокола `https://`
-- Следование редиректам
-- Таймаут: 10 секунд
-- User-Agent: Mozilla/5.0 (имитация браузера)
+- ChromeDriver через `webdriver-manager`
+- Таймаут загрузки: `PARSER_TIMEOUT` (по умолчанию 10 с)
+- Для известных доменов — доп. ожидание и попытка закрыть cookie-баннеры (`dismiss_selectors`)
+- При успешном скриншоте анализ через vision API; при отсутствии скриншота — fallback на текст (избегать лишних вызовов в тестах)
+
+**Проверка без вызова модели:** `scripts/task04_dry_parse.py`.
 
 ---
 
@@ -291,27 +302,25 @@ curl -X GET "http://localhost:8000/health"
 }
 ```
 
-### CompetitorAnalysis
-```typescript
-{
-  strengths: string[]      // Сильные стороны
-  weaknesses: string[]     // Слабые стороны
-  unique_offers: string[]  // Уникальные предложения
-  recommendations: string[] // Рекомендации
-  summary: string          // Общее резюме
-}
-```
+### Анализ текста (`TextInsuranceAnalysis`, промпт v1.0)
 
-### ImageAnalysis
-```typescript
-{
-  description: string           // Описание изображения
-  marketing_insights: string[]  // Маркетинговые инсайты
-  visual_style_score: number    // Оценка 0-10
-  visual_style_analysis: string // Анализ стиля
-  recommendations: string[]     // Рекомендации
-}
-```
+Структура JSON соответствует `prompts/text_analysis_system.txt` и Pydantic-модели `backend/models/insurance_schemas.py`: сведения о компании и продукте, `product_details.tariffs[]`, конкурентные блоки, `product_clarity_criteria` (поля `score` + `reason`), итоговый `product_clarity_score` (пересчитывается сервером), `missing_information`, `recommendations`, `summary`.
+
+### Анализ изображения (`ImageInsuranceAnalysis`, промпт v1.0)
+
+Структура из `prompts/image_analysis_system.txt`: описание, тарифы, `visual_style_criteria`, `product_clarity_criteria`, `customer_journey_criteria` и корневые оценки `visual_style_score`, `product_clarity_score`, `customer_journey_score` (суммы критериев считает Python).
+
+### Системные промпты
+
+| Файл | Версия |
+|------|--------|
+| `prompts/text_analysis_system.txt` | 1.1 |
+| `prompts/image_analysis_system.txt` | 1.1 |
+| `prompts/baseline/*_v0_teacher.txt` | исходные промпты преподавателя |
+
+Загрузка: `backend/prompts/loader.py` (корень проекта или `sys._MEIPASS/prompts` для будущего PyInstaller).
+
+Ответ модели запрашивается через **Structured Outputs** (`response_format: json_schema`, strict), валидация — Pydantic.
 
 ### HistoryItem
 ```typescript
@@ -343,7 +352,10 @@ curl -X GET "http://localhost:8000/health"
 
 | Переменная | Описание | По умолчанию |
 |------------|----------|--------------|
+| `AI_PROVIDER` | `openai` или `proxyapi` | `proxyapi` |
+| `OPENAI_API_KEY` | Ключ OpenAI | - |
 | `PROXY_API_KEY` | API ключ [ProxyAPI](https://proxyapi.ru/) | - |
+| `API_BASE_URL` | Переопределение base URL (опционально) | по провайдеру |
 | `OPENAI_MODEL` | Модель для текста | `gpt-4o-mini` |
 | `OPENAI_VISION_MODEL` | Модель для изображений | `gpt-4o-mini` |
 | `API_HOST` | Хост сервера | `0.0.0.0` |

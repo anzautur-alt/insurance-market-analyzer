@@ -2,8 +2,14 @@
 Pydantic схемы для API
 """
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional, List, Union
+
 from pydantic import BaseModel, Field
+
+from backend.models.insurance_schemas import (
+    TextInsuranceAnalysis,
+    ImageInsuranceAnalysis,
+)
 
 
 # === Запросы ===
@@ -20,22 +26,11 @@ class ParseDemoRequest(BaseModel):
 
 # === Ответы ===
 
-class CompetitorAnalysis(BaseModel):
-    """Структурированный анализ конкурента"""
-    strengths: List[str] = Field(default_factory=list, description="Сильные стороны")
-    weaknesses: List[str] = Field(default_factory=list, description="Слабые стороны")
-    unique_offers: List[str] = Field(default_factory=list, description="Уникальные предложения")
-    recommendations: List[str] = Field(default_factory=list, description="Рекомендации")
-    summary: str = Field("", description="Общее резюме")
+# Обратная совместимость имён
+CompetitorAnalysis = TextInsuranceAnalysis
+ImageAnalysis = ImageInsuranceAnalysis
 
-
-class ImageAnalysis(BaseModel):
-    """Анализ изображения"""
-    description: str = Field("", description="Описание изображения")
-    marketing_insights: List[str] = Field(default_factory=list, description="Маркетинговые инсайты")
-    visual_style_score: int = Field(0, ge=0, le=10, description="Оценка визуального стиля (0-10)")
-    visual_style_analysis: str = Field("", description="Анализ визуального стиля")
-    recommendations: List[str] = Field(default_factory=list, description="Рекомендации")
+AnalysisResult = Union[TextInsuranceAnalysis, ImageInsuranceAnalysis]
 
 
 class ParsedContent(BaseModel):
@@ -44,21 +39,21 @@ class ParsedContent(BaseModel):
     title: Optional[str] = None
     h1: Optional[str] = None
     first_paragraph: Optional[str] = None
-    analysis: Optional[CompetitorAnalysis] = None
+    analysis: Optional[AnalysisResult] = None
     error: Optional[str] = None
 
 
 class TextAnalysisResponse(BaseModel):
     """Ответ на анализ текста"""
     success: bool
-    analysis: Optional[CompetitorAnalysis] = None
+    analysis: Optional[TextInsuranceAnalysis] = None
     error: Optional[str] = None
 
 
 class ImageAnalysisResponse(BaseModel):
     """Ответ на анализ изображения"""
     success: bool
-    analysis: Optional[ImageAnalysis] = None
+    analysis: Optional[ImageInsuranceAnalysis] = None
     error: Optional[str] = None
 
 
@@ -85,3 +80,17 @@ class HistoryResponse(BaseModel):
     items: List[HistoryItem]
     total: int
 
+
+def analysis_response_summary(analysis: AnalysisResult) -> str:
+    """Краткая строка для history.json без изменения формата файла."""
+    if isinstance(analysis, TextInsuranceAnalysis):
+        if analysis.summary:
+            return analysis.summary[:500]
+        parts = [p for p in (analysis.company_name, analysis.product_name) if p]
+        return " — ".join(parts)[:500] if parts else "Анализ текста"
+    if isinstance(analysis, ImageInsuranceAnalysis):
+        if analysis.description:
+            return analysis.description[:500]
+        parts = [p for p in (analysis.company_name, analysis.product_name) if p]
+        return " — ".join(parts)[:500] if parts else "Анализ изображения"
+    return "Анализ"

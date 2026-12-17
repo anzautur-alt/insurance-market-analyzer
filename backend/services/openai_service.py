@@ -1,265 +1,257 @@
 """
-Сервис для работы с ProxyAPI (OpenAI-совместимый API)
-https://proxyapi.ru/docs/openai-text-generation
+Сервис анализа страхового рынка через OpenAI API / ProxyAPI.
 """
+from __future__ import annotations
+
 import base64
 import json
+import logging
 import re
 import time
-import logging
-from typing import Optional
+from typing import Optional, Type, TypeVar
 
 from openai import OpenAI
+from pydantic import BaseModel, ValidationError
 
 from backend.config import settings
-from backend.models.schemas import CompetitorAnalysis, ImageAnalysis
+from backend.models.insurance_schemas import (
+    CustomerJourneyCriteria,
+    ImageInsuranceAnalysis,
+    ProductClarityCriteria,
+    ScoredCriterion,
+    TextInsuranceAnalysis,
+    VisualStyleCriteria,
+)
+from backend.openai_json_schema import build_strict_json_schema
+from backend.prompts.loader import IMAGE_PROMPT_FILE, TEXT_PROMPT_FILE, load_system_prompt
 
-# Логгер для сервиса
 logger = logging.getLogger("competitor_monitor.openai")
+
+TModel = TypeVar("TModel", bound=BaseModel)
+
+
+def _blank_criterion() -> ScoredCriterion:
+    return ScoredCriterion(score=None, reason="")
+
+
+def _default_product_clarity_criteria() -> ProductClarityCriteria:
+    return ProductClarityCriteria(
+        product_purpose=_blank_criterion(),
+        price_transparency=_blank_criterion(),
+        coverage_clarity=_blank_criterion(),
+        limitations_and_options=_blank_criterion(),
+        comparison_clarity=_blank_criterion(),
+    )
+
+
+def _default_visual_style_criteria() -> VisualStyleCriteria:
+    return VisualStyleCriteria(
+        readability=_blank_criterion(),
+        visual_hierarchy=_blank_criterion(),
+        color_and_contrast=_blank_criterion(),
+        layout=_blank_criterion(),
+        key_elements_visibility=_blank_criterion(),
+    )
+
+
+def _default_customer_journey_criteria() -> CustomerJourneyCriteria:
+    return CustomerJourneyCriteria(
+        tariff_selection_clarity=_blank_criterion(),
+        call_to_action_visibility=_blank_criterion(),
+        next_step_clarity=_blank_criterion(),
+        alternative_channels=_blank_criterion(),
+        decision_information=_blank_criterion(),
+    )
 
 
 class OpenAIService:
-    """Сервис для анализа через ProxyAPI"""
-    
+    """Анализ через OpenAI-совместимый API."""
+
     def __init__(self):
         logger.info("=" * 50)
         logger.info("Инициализация OpenAI сервиса")
-        logger.info(f"  Base URL: {settings.proxy_api_base_url}")
+        logger.info(f"  Провайдер: {settings.ai_provider}")
+        api_key = settings.get_resolved_api_key()
+        base_url = settings.get_resolved_base_url()
+        logger.info(f"  Base URL: {base_url}")
         logger.info(f"  Модель текста: {settings.openai_model}")
         logger.info(f"  Модель vision: {settings.openai_vision_model}")
-        logger.info(f"  API ключ: {'*' * 10}...{settings.proxy_api_key[-4:] if settings.proxy_api_key else 'НЕ ЗАДАН'}")
-        
-        # ProxyAPI - OpenAI-совместимый API для России
-        self.client = OpenAI(
-            api_key=settings.proxy_api_key,
-            base_url=settings.proxy_api_base_url
-        )
+        logger.info(f"  API ключ: {'*' * 10}...{api_key[-4:]}")
+
+        self.client = OpenAI(api_key=api_key, base_url=base_url)
         self.model = settings.openai_model
         self.vision_model = settings.openai_vision_model
-        
+
         logger.info("OpenAI сервис инициализирован успешно ✓")
         logger.info("=" * 50)
-    
-    def _parse_json_response(self, content: str) -> dict:
-        """Извлечь JSON из ответа модели"""
-        logger.debug(f"Парсинг JSON ответа, длина: {len(content)} символов")
-        
-        # Пробуем найти JSON в markdown блоке
-        json_match = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', content)
+
+    def _parse_json_fallback(self, content: str) -> dict:
+        json_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", content)
         if json_match:
             content = json_match.group(1)
-            logger.debug("JSON найден в markdown блоке")
-        
-        # Пробуем найти JSON объект
-        json_match = re.search(r'\{[\s\S]*\}', content)
+        json_match = re.search(r"\{[\s\S]*\}", content)
         if json_match:
             content = json_match.group(0)
-            logger.debug("JSON объект извлечён")
-        
+        return json.loads(content)
+
+    def _validate_structured_response(
+        self,
+        response,
+        response_model: Type[TModel],
+    ) -> TModel:
+        if not response.choices:
+            raise ValueError("Модель не вернула вариант ответа")
+
+        choice = response.choices[0]
+        message = choice.message
+
+        if getattr(message, "refusal", None):
+            raise ValueError(f"Модель отказалась отвечать: {message.refusal}")
+
+        if choice.finish_reason in ("content_filter",):
+            raise ValueError("Ответ заблокирован политикой контента")
+
+        content = message.content
+        if not content or not content.strip():
+            raise ValueError("Получен пустой или неполный ответ модели")
+
         try:
-            result = json.loads(content)
-            logger.debug(f"JSON успешно распарсен, ключей: {len(result)}")
-            return result
-        except json.JSONDecodeError as e:
-            logger.warning(f"Ошибка парсинга JSON: {e}")
-            logger.debug(f"Проблемный контент: {content[:200]}...")
-            return {}
-    
-    async def analyze_text(self, text: str) -> CompetitorAnalysis:
-        """Анализ текста конкурента"""
+            data = json.loads(content)
+        except json.JSONDecodeError as exc:
+            try:
+                data = self._parse_json_fallback(content)
+            except json.JSONDecodeError as exc2:
+                raise ValueError(f"Некорректный JSON в ответе модели: {exc2}") from exc2
+
+        try:
+            return response_model.model_validate(data)
+        except ValidationError as exc:
+            raise ValueError(f"Ответ модели не прошёл валидацию схемы: {exc}") from exc
+
+    def _structured_completion(
+        self,
+        *,
+        model: str,
+        messages: list,
+        response_model: Type[TModel],
+        schema_name: str,
+        max_tokens: int = 4000,
+    ) -> TModel:
+        json_schema = build_strict_json_schema(response_model, name=schema_name)
+        response = self.client.chat.completions.create(
+            model=model,
+            messages=messages,
+            temperature=0.7,
+            max_tokens=max_tokens,
+            response_format={"type": "json_schema", "json_schema": json_schema},
+        )
+        return self._validate_structured_response(response, response_model)
+
+    async def analyze_text(self, text: str) -> TextInsuranceAnalysis:
         logger.info("=" * 50)
-        logger.info("📝 АНАЛИЗ ТЕКСТА КОНКУРЕНТА")
+        logger.info("📝 АНАЛИЗ ТЕКСТА (страхование)")
         logger.info(f"  Длина текста: {len(text)} символов")
-        logger.info(f"  Превью: {text[:100]}...")
         logger.info(f"  Модель: {self.model}")
-        
-        system_prompt = """Ты — эксперт по конкурентному анализу. Проанализируй предоставленный текст конкурента и верни структурированный JSON-ответ.
 
-Формат ответа (строго JSON):
-{
-    "strengths": ["сильная сторона 1", "сильная сторона 2", ...],
-    "weaknesses": ["слабая сторона 1", "слабая сторона 2", ...],
-    "unique_offers": ["уникальное предложение 1", "уникальное предложение 2", ...],
-    "recommendations": ["рекомендация 1", "рекомендация 2", ...],
-    "summary": "Краткое резюме анализа"
-}
-
-Важно:
-- Каждый массив должен содержать 3-5 пунктов
-- Пиши на русском языке
-- Будь конкретен и практичен в рекомендациях"""
-
+        system_prompt = load_system_prompt(TEXT_PROMPT_FILE)
         start_time = time.time()
-        logger.info("  Отправка запроса к API...")
-        
+
         try:
-            response = self.client.chat.completions.create(
+            result = self._structured_completion(
                 model=self.model,
                 messages=[
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": f"Проанализируй текст конкурента:\n\n{text}"}
+                    {
+                        "role": "user",
+                        "content": f"Проанализируй следующий текст страхового предложения:\n\n{text}",
+                    },
                 ],
-                temperature=0.7,
-                max_tokens=2000
+                response_model=TextInsuranceAnalysis,
+                schema_name="insurance_text_analysis_v1",
             )
-            
-            elapsed = time.time() - start_time
-            logger.info(f"  ✓ Ответ получен за {elapsed:.2f} сек")
-            
-            content = response.choices[0].message.content
-            logger.info(f"  Длина ответа: {len(content)} символов")
-            logger.debug(f"  Использовано токенов: {response.usage.total_tokens if response.usage else 'N/A'}")
-            
-            data = self._parse_json_response(content)
-            
-            result = CompetitorAnalysis(
-                strengths=data.get("strengths", []),
-                weaknesses=data.get("weaknesses", []),
-                unique_offers=data.get("unique_offers", []),
-                recommendations=data.get("recommendations", []),
-                summary=data.get("summary", "")
-            )
-            
-            logger.info(f"  Результат: {len(result.strengths)} сильных, {len(result.weaknesses)} слабых сторон")
+            logger.info(f"  ✓ Ответ за {time.time() - start_time:.2f} сек")
             logger.info("=" * 50)
-            
             return result
-            
         except Exception as e:
-            elapsed = time.time() - start_time
-            logger.error(f"  ✗ Ошибка API за {elapsed:.2f} сек: {e}")
+            logger.error(f"  ✗ Ошибка за {time.time() - start_time:.2f} сек: {e}")
             logger.error("=" * 50)
             raise
-    
-    async def analyze_image(self, image_base64: str, mime_type: str = "image/jpeg") -> ImageAnalysis:
-        """Анализ изображения (баннер, сайт, упаковка)"""
+
+    async def analyze_image(
+        self,
+        image_base64: str,
+        mime_type: str = "image/jpeg",
+        *,
+        user_context: Optional[str] = None,
+    ) -> ImageInsuranceAnalysis:
         logger.info("=" * 50)
-        logger.info("🖼️ АНАЛИЗ ИЗОБРАЖЕНИЯ")
-        logger.info(f"  Размер base64: {len(image_base64)} символов")
-        logger.info(f"  MIME тип: {mime_type}")
-        logger.info(f"  Модель: {self.vision_model}")
-        
-        system_prompt = """Ты — эксперт по визуальному маркетингу и дизайну. Проанализируй изображение конкурента (баннер, сайт, упаковка товара и т.д.) и верни структурированный JSON-ответ.
+        logger.info("🖼️ АНАЛИЗ ИЗОБРАЖЕНИЯ (страхование)")
+        logger.info(f"  MIME: {mime_type}, модель: {self.vision_model}")
 
-Формат ответа (строго JSON):
-{
-    "description": "Детальное описание того, что изображено",
-    "marketing_insights": ["инсайт 1", "инсайт 2", ...],
-    "visual_style_score": 7,
-    "visual_style_analysis": "Анализ визуального стиля конкурента",
-    "recommendations": ["рекомендация 1", "рекомендация 2", ...]
-}
-
-Важно:
-- visual_style_score от 0 до 10
-- Каждый массив должен содержать 3-5 пунктов
-- Пиши на русском языке
-- Оценивай: цветовую палитру, типографику, композицию, UX/UI элементы"""
-
+        system_prompt = load_system_prompt(IMAGE_PROMPT_FILE)
+        user_text = user_context or "Проанализируй изображение страхового предложения."
         start_time = time.time()
-        logger.info("  Отправка запроса к Vision API...")
-        
+
         try:
-            response = self.client.chat.completions.create(
+            result = self._structured_completion(
                 model=self.vision_model,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {
                         "role": "user",
                         "content": [
-                            {
-                                "type": "text",
-                                "text": "Проанализируй это изображение конкурента с точки зрения маркетинга и дизайна:"
-                            },
+                            {"type": "text", "text": user_text},
                             {
                                 "type": "image_url",
                                 "image_url": {
-                                    "url": f"data:{mime_type};base64,{image_base64}"
-                                }
-                            }
-                        ]
-                    }
+                                    "url": f"data:{mime_type};base64,{image_base64}",
+                                },
+                            },
+                        ],
+                    },
                 ],
-                temperature=0.7,
-                max_tokens=2000
+                response_model=ImageInsuranceAnalysis,
+                schema_name="insurance_image_analysis_v1",
+                max_tokens=5000,
             )
-            
-            elapsed = time.time() - start_time
-            logger.info(f"  ✓ Ответ получен за {elapsed:.2f} сек")
-            
-            content = response.choices[0].message.content
-            logger.info(f"  Длина ответа: {len(content)} символов")
-            
-            data = self._parse_json_response(content)
-            
-            result = ImageAnalysis(
-                description=data.get("description", ""),
-                marketing_insights=data.get("marketing_insights", []),
-                visual_style_score=data.get("visual_style_score", 5),
-                visual_style_analysis=data.get("visual_style_analysis", ""),
-                recommendations=data.get("recommendations", [])
-            )
-            
-            logger.info(f"  Результат: оценка стиля {result.visual_style_score}/10")
-            logger.info(f"  Инсайтов: {len(result.marketing_insights)}, рекомендаций: {len(result.recommendations)}")
+            logger.info(f"  ✓ Ответ за {time.time() - start_time:.2f} сек")
             logger.info("=" * 50)
-            
             return result
-            
         except Exception as e:
-            elapsed = time.time() - start_time
-            logger.error(f"  ✗ Ошибка Vision API за {elapsed:.2f} сек: {e}")
+            logger.error(f"  ✗ Ошибка за {time.time() - start_time:.2f} сек: {e}")
             logger.error("=" * 50)
             raise
-    
+
     async def analyze_parsed_content(
-        self, 
-        title: Optional[str], 
-        h1: Optional[str], 
-        paragraph: Optional[str]
-    ) -> CompetitorAnalysis:
-        """Анализ распарсенного контента сайта"""
-        logger.info("📄 Анализ распарсенного контента")
-        logger.info(f"  Title: {title[:50] if title else 'N/A'}...")
-        logger.info(f"  H1: {h1[:50] if h1 else 'N/A'}...")
-        logger.info(f"  Абзац: {paragraph[:50] if paragraph else 'N/A'}...")
-        
-        content_parts = []
+        self,
+        title: Optional[str],
+        h1: Optional[str],
+        paragraph: Optional[str],
+    ) -> TextInsuranceAnalysis:
+        logger.info("📄 Анализ распарсенного текста (без скриншота)")
+        parts = []
         if title:
-            content_parts.append(f"Заголовок страницы (title): {title}")
+            parts.append(f"Заголовок страницы (title): {title}")
         if h1:
-            content_parts.append(f"Главный заголовок (H1): {h1}")
+            parts.append(f"Главный заголовок (H1): {h1}")
         if paragraph:
-            content_parts.append(f"Первый абзац: {paragraph}")
-        
-        combined_text = "\n\n".join(content_parts)
-        
-        if not combined_text.strip():
-            logger.warning("  ⚠ Контент пустой, возвращаем пустой анализ")
-            return CompetitorAnalysis(
-                summary="Не удалось извлечь контент для анализа"
+            parts.append(f"Первый абзац: {paragraph}")
+        combined = "\n\n".join(parts)
+        if not combined.strip():
+            return TextInsuranceAnalysis(
+                product_clarity_criteria=_default_product_clarity_criteria(),
+                summary="Не удалось извлечь контент для анализа",
             )
-        
-        return await self.analyze_text(combined_text)
-    
+        return await self.analyze_text(combined)
+
     async def analyze_website_screenshot(
         self,
         screenshot_base64: str,
         url: str,
         title: Optional[str] = None,
         h1: Optional[str] = None,
-        first_paragraph: Optional[str] = None
-    ) -> CompetitorAnalysis:
-        """Комплексный анализ сайта конкурента по скриншоту"""
-        logger.info("=" * 50)
-        logger.info("🌐 КОМПЛЕКСНЫЙ АНАЛИЗ САЙТА")
-        logger.info(f"  URL: {url}")
-        logger.info(f"  Title: {title[:50] if title else 'N/A'}...")
-        logger.info(f"  H1: {h1[:50] if h1 else 'N/A'}...")
-        logger.info(f"  Размер скриншота: {len(screenshot_base64)} символов base64")
-        logger.info(f"  Модель: {self.vision_model}")
-        
-        # Формируем контекст из извлечённых данных
+        first_paragraph: Optional[str] = None,
+    ) -> ImageInsuranceAnalysis:
         context_parts = [f"URL сайта: {url}"]
         if title:
             context_parts.append(f"Title страницы: {title}")
@@ -267,96 +259,30 @@ class OpenAIService:
             context_parts.append(f"Главный заголовок (H1): {h1}")
         if first_paragraph:
             context_parts.append(f"Текст на странице: {first_paragraph[:300]}")
-        
         context = "\n".join(context_parts)
-        logger.debug(f"  Контекст:\n{context}")
-        
-        system_prompt = """Ты — эксперт по конкурентному анализу и UX/UI дизайну. Проанализируй скриншот сайта конкурента и верни структурированный JSON-ответ.
-
-Формат ответа (строго JSON):
-{
-    "strengths": ["сильная сторона 1", "сильная сторона 2", ...],
-    "weaknesses": ["слабая сторона 1", "слабая сторона 2", ...],
-    "unique_offers": ["уникальное предложение/фича 1", "уникальное предложение/фича 2", ...],
-    "recommendations": ["рекомендация 1", "рекомендация 2", ...],
-    "summary": "Комплексное резюме анализа сайта конкурента"
-}
-
-При анализе обращай внимание на:
-- Дизайн и визуальный стиль (цвета, шрифты, композиция)
-- UX/UI: навигация, расположение элементов, CTA кнопки
-- Контент: заголовки, тексты, призывы к действию
-- Уникальные торговые предложения (УТП)
-- Целевая аудитория (на кого ориентирован сайт)
-- Технологичность и современность дизайна
-
-Важно:
-- Каждый массив должен содержать 4-6 конкретных пунктов
-- Пиши на русском языке
-- Будь конкретен и практичен
-- Давай actionable рекомендации"""
-
-        start_time = time.time()
-        logger.info("  Отправка скриншота в Vision API...")
-        
-        try:
-            response = self.client.chat.completions.create(
-                model=self.vision_model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": f"Проведи комплексный конкурентный анализ этого сайта:\n\n{context}"
-                            },
-                            {
-                                "type": "image_url",
-                                "image_url": {
-                                    "url": f"data:image/jpeg;base64,{screenshot_base64}"
-                                }
-                            }
-                        ]
-                    }
-                ],
-                temperature=0.7,
-                max_tokens=3000
-            )
-            
-            elapsed = time.time() - start_time
-            logger.info(f"  ✓ Ответ получен за {elapsed:.2f} сек")
-            
-            content = response.choices[0].message.content
-            logger.info(f"  Длина ответа: {len(content)} символов")
-            
-            data = self._parse_json_response(content)
-            
-            result = CompetitorAnalysis(
-                strengths=data.get("strengths", []),
-                weaknesses=data.get("weaknesses", []),
-                unique_offers=data.get("unique_offers", []),
-                recommendations=data.get("recommendations", []),
-                summary=data.get("summary", "")
-            )
-            
-            logger.info(f"  Результат:")
-            logger.info(f"    - Сильных сторон: {len(result.strengths)}")
-            logger.info(f"    - Слабых сторон: {len(result.weaknesses)}")
-            logger.info(f"    - УТП: {len(result.unique_offers)}")
-            logger.info(f"    - Рекомендаций: {len(result.recommendations)}")
-            logger.info(f"  Резюме: {result.summary[:100]}...")
-            logger.info("=" * 50)
-            
-            return result
-            
-        except Exception as e:
-            elapsed = time.time() - start_time
-            logger.error(f"  ✗ Ошибка Vision API за {elapsed:.2f} сек: {e}")
-            logger.error("=" * 50)
-            raise
+        user_text = (
+            "Проанализируй изображение (скриншот) страхового предложения.\n\n"
+            f"Контекст парсинга страницы:\n{context}"
+        )
+        return await self.analyze_image(
+            screenshot_base64,
+            mime_type="image/jpeg",
+            user_context=user_text,
+        )
 
 
-# Глобальный экземпляр
-logger.info("Создание глобального экземпляра OpenAI сервиса...")
-openai_service = OpenAIService()
+class _OpenAIServiceLazyProxy:
+    def __init__(self):
+        self._service: Optional[OpenAIService] = None
+
+    def _get_service(self) -> OpenAIService:
+        if self._service is None:
+            logger.info("Создание экземпляра OpenAI сервиса...")
+            self._service = OpenAIService()
+        return self._service
+
+    def __getattr__(self, name):
+        return getattr(self._get_service(), name)
+
+
+openai_service = _OpenAIServiceLazyProxy()

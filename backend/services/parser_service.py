@@ -17,6 +17,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import TimeoutException, WebDriverException
 from webdriver_manager.chrome import ChromeDriverManager
 
+from backend.competitor_sites import resolve_site_for_url
 from backend.config import settings
 
 # Логгер для сервиса
@@ -38,6 +39,19 @@ class ParserService:
         logger.info("Parser сервис инициализирован ✓")
         logger.info("=" * 50)
     
+    def _dismiss_overlays(self, driver: webdriver.Chrome, selectors: tuple[str, ...]) -> None:
+        for selector in selectors:
+            try:
+                elements = driver.find_elements(By.CSS_SELECTOR, selector)
+                for el in elements:
+                    if el.is_displayed():
+                        el.click()
+                        logger.info(f"  ✓ Закрыт overlay: {selector}")
+                        time.sleep(0.5)
+                        return
+            except Exception:
+                continue
+
     def _create_driver(self) -> webdriver.Chrome:
         """Создать новый экземпляр Chrome драйвера"""
         logger.info("  🌐 Создание Chrome драйвера...")
@@ -94,9 +108,21 @@ class ParserService:
             )
             logger.info("  ✓ Body элемент найден")
             
-            # Даём странице время на загрузку динамического контента
-            logger.info("  ⏳ Ожидание динамического контента (2 сек)...")
-            time.sleep(2)
+            site_cfg = resolve_site_for_url(url)
+            base_wait = 2.0
+            if site_cfg:
+                logger.info(
+                    f"  🏢 Конфиг конкурента: {site_cfg.company_name} ({site_cfg.site_id})"
+                )
+                self._dismiss_overlays(driver, site_cfg.dismiss_selectors)
+                base_wait = site_cfg.extra_wait_seconds
+            logger.info(f"  ⏳ Ожидание динамического контента ({base_wait} сек)...")
+            time.sleep(base_wait)
+            if site_cfg and site_cfg.scroll_before_screenshot:
+                driver.execute_script("window.scrollTo(0, document.body.scrollHeight / 3);")
+                time.sleep(1)
+                driver.execute_script("window.scrollTo(0, 0);")
+                time.sleep(0.5)
             
             # Извлекаем title
             title = driver.title

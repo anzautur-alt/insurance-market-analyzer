@@ -1,137 +1,141 @@
-# 🔍 Мониторинг конкурентов - AI Ассистент
+# AI Insurance Market Analyzer
 
-MVP приложение для анализа конкурентной среды с поддержкой мультимодальности (текст и изображения).
+Учебная адаптация MVP **«Мониторинг конкурентов»** ([исходный репозиторий преподавателя](https://github.com/Toxap/pem08)) для предметной области **страхования квартир и загородных домов**: мультимодальный анализ материалов конкурентов, структурированные отчёты JSON v1.1, веб- и desktop-клиенты.
 
-![Python](https://img.shields.io/badge/Python-3.9+-blue.svg)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.104+-green.svg)
-![OpenAI](https://img.shields.io/badge/OpenAI-GPT--4o-purple.svg)
+> Проект выполнен в рамках курса PEm08. Это **не** коммерческий продукт и **не** отдельная лицензия: условия распространения наследуются от учебного шаблона (в upstream указана MIT в README, отдельный файл `LICENSE` отсутствует — см. ограничения публикации).
 
-## 📋 Описание
+---
 
-Приложение позволяет:
-- **Анализировать текст конкурентов** — получать структурированную аналитику с сильными/слабыми сторонами, уникальными предложениями и рекомендациями
-- **Анализировать изображения** — баннеры, скриншоты сайтов, упаковки товаров с оценкой визуального стиля
-- **Парсить сайты** — автоматически извлекать и анализировать контент по URL
-- **Хранить историю** — последние 10 запросов сохраняются для быстрого доступа
+## Бизнес-задача
 
-## 🚀 Быстрый старт
+Помочь аналитику страхового рынка быстро разбирать **тексты, скриншоты и страницы сайтов** конкурентов: извлекать условия продуктов (в т.ч. тарифы и общие условия), оценивать понятность и подачу, фиксировать пробелы в материале — без выдумывания фактов, не указанных в источнике.
 
-### 1. Клонирование и установка зависимостей
+## Предметная область и конкуренты
 
-```bash
-# Клонируйте репозиторий
-cd competitor-monitor
+| Страховщик | Продукты (квартира / дом) |
+|------------|---------------------------|
+| **РЕСО-Гарантия** | [Квартира](https://reso.ru/individual/property/flat/), [РЕСО-Дом](https://reso.ru/individual/property/reso-dom/) |
+| **Ингосстрах** | [Квартира](https://www.ingos.ru/property/flat), [Дом](https://www.ingos.ru/property/house) |
+| **АльфаСтрахование** | [Квартира](https://www.alfastrah.ru/individuals/housing/flat/), [АльфаДОМ](https://www.alfastrah.ru/individuals/housing/house/) |
 
-# Создайте виртуальное окружение
-python -m venv venv
+URL также доступны через `GET /competitor_sites`.
 
-# Активируйте окружение
-# Windows:
-venv\Scripts\activate
-# Linux/Mac:
-source venv/bin/activate
+---
 
-# Установите зависимости
-pip install -r requirements.txt
+## Возможности
+
+- **Анализ текста** — `POST /analyze_text`, схема `TextInsuranceAnalysis`, промпт v1.1.
+- **Анализ изображения** — `POST /analyze_image`, тарифы, `general_conditions`, критерии оформления и клиентского пути.
+- **Парсинг сайта** — Selenium + `POST /parse_demo` (скриншот страницы и vision-анализ).
+- **История** — до 10 последних запросов (`history.json` на стороне backend).
+- **Веб-UI** — `http://localhost:8000/`.
+- **Desktop** — PyQt6-клиент `competitionmonitor.exe` (требует запущенный backend).
+
+---
+
+## Архитектура
+
+```
+backend/          FastAPI, OpenAI Structured Outputs, Pydantic v1.1, Selenium-парсер
+frontend/         Статический веб-интерфейс
+desktop/          PyQt6 GUI → HTTP API backend
+prompts/          Системные промпты v1.1 (+ baseline в prompts/baseline/)
 ```
 
-### 2. Настройка переменных окружения
+**Стек:** Python 3.9+ (разработка на **3.14**), FastAPI, OpenAI API / ProxyAPI, Selenium, PyQt6, PyInstaller.
 
-Создайте файл `.env` в корне проекта (используйте `env.example.txt` как шаблон):
+Промпты v1.1 обслуживаются **сервером**; в EXE они не встраиваются.
+
+---
+
+## Установка
+
+```powershell
+cd PEm08_Insurance_Market_Analyzer
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+pip install -r desktop/requirements.txt
+```
+
+## Настройка `.env`
+
+Скопируйте `env.example.txt` → `.env` (файл **не** коммитить):
 
 ```env
-OPENAI_API_KEY=your_openai_api_key_here
+AI_PROVIDER=openai
+OPENAI_API_KEY=...
 OPENAI_MODEL=gpt-4o-mini
 OPENAI_VISION_MODEL=gpt-4o-mini
+API_PORT=8000
 ```
 
-### 3. Запуск приложения
+---
 
-```bash
-# Запуск сервера
-python -m uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
+## Запуск backend и веб-интерфейса
+
+```powershell
+$env:PYTHONPATH = (Get-Location).Path
+python run.py
 ```
 
-Приложение будет доступно по адресу: http://localhost:8000
+Откройте http://localhost:8000/ · Swagger: http://localhost:8000/docs
 
-## 📁 Структура проекта
+---
 
-```
-competitor-monitor/
-├── backend/
-│   ├── __init__.py
-│   ├── main.py              # FastAPI приложение
-│   ├── config.py            # Конфигурация
-│   ├── models/
-│   │   ├── __init__.py
-│   │   └── schemas.py       # Pydantic модели
-│   └── services/
-│       ├── __init__.py
-│       ├── openai_service.py    # Работа с OpenAI API
-│       ├── parser_service.py    # Парсинг веб-страниц
-│       └── history_service.py   # Управление историей
-├── frontend/
-│   ├── index.html           # HTML страница
-│   ├── styles.css           # Стили
-│   └── app.js               # JavaScript логика
-├── requirements.txt         # Зависимости Python
-├── env.example.txt          # Пример .env файла
-├── history.json             # Файл истории (создаётся автоматически)
-├── README.md                # Этот файл
-└── docs.md                  # Документация API
+## Desktop-приложение
+
+**Порядок запуска:**
+
+1. Запустите backend (`python run.py`).
+2. Запустите GUI:
+   - из исходников: `cd desktop` → `python main.py`
+   - или `desktop\dist\competitionmonitor.exe`
+
+Опционально: `$env:DESKTOP_API_BASE_URL = "http://127.0.0.1:8000"` если API на другом хосте/порту.
+
+---
+
+## Сборка EXE
+
+```powershell
+cd desktop
+..\.venv\Scripts\python.exe build.py
 ```
 
-## 🔧 Функциональность
+Результат: `desktop/dist/competitionmonitor.exe` (onefile, без консоли, без `.env` и ключей).
 
-### Анализ текста (`/analyze_text`)
-- Принимает текст конкурента (минимум 10 символов)
-- Возвращает:
-  - Сильные стороны
-  - Слабые стороны
-  - Уникальные предложения
-  - Рекомендации по улучшению
-  - Общее резюме
+Очистка артефактов: `python build.py clean`.
 
-### Анализ изображений (`/analyze_image`)
-- Принимает изображения: PNG, JPG, GIF, WEBP
-- Возвращает:
-  - Описание изображения
-  - Маркетинговые инсайты
-  - Оценку визуального стиля (0-10)
-  - Рекомендации
+---
 
-### Парсинг сайтов (`/parse_demo`)
-- Принимает URL сайта
-- Извлекает: title, h1, первый абзац
-- Автоматически анализирует извлечённый контент
+## Результаты тестирования
 
-### История (`/history`)
-- Хранит последние 10 запросов
-- Сохраняет тип запроса, краткое описание, время
+| Этап | Итог |
+|------|------|
+| Автотесты backend/UI (mock) | 32/32 — см. `tests/` |
+| Контроль v1.1 (реальная модель) | [TASK_03_8_REPORT.md](docs/task_reports/TASK_03_8_REPORT.md) |
+| Selenium / parse_demo | [TASK_04_REPORT.md](docs/task_reports/TASK_04_REPORT.md) |
+| Desktop smoke (mock API) | [TASK_05_REPORT.md](docs/task_reports/TASK_05_REPORT.md) |
 
-## 🛠️ Технологии
+---
 
-- **Backend**: FastAPI, Python 3.9+
-- **AI**: OpenAI GPT-4o-mini (или GPT-4.1)
-- **Frontend**: Vanilla JS, CSS3
-- **Парсинг**: BeautifulSoup4, httpx
-- **Валидация**: Pydantic
+## Известные ограничения
 
-## 📖 API Документация
+- Desktop **не встраивает** backend — нужны два процесса.
+- Качество классификации рисков зависит от промптов v1.1 (известная проблема БПЛА/терроризм на макете РЕСО — см. TASK-03.8).
+- Парсинг АльфаСтрахования может отдавать HTTP 403 в headless Chrome.
+- Публикация на GitHub **без** `data/`, `history.json`, `.env`, артефактов `dist/` — см. `.gitignore`.
+- Лицензия: в [репозитории преподавателя](https://github.com/Toxap/pem08) в README указана MIT, файла `LICENSE` нет; **самостоятельно лицензию на адаптацию не присваивали**.
 
-После запуска сервера доступна интерактивная документация:
-- Swagger UI: http://localhost:8000/docs
-- ReDoc: http://localhost:8000/redoc
+---
 
-Подробная документация API в файле [docs.md](docs.md)
+## Документация API
 
-## ⚠️ Требования
+Подробнее: [docs.md](docs.md).
 
-- Python 3.9+
-- OpenAI API ключ с доступом к GPT-4o-mini или GPT-4.1
-- Интернет-соединение для работы AI и парсинга
+---
 
-## 📝 Лицензия
+## Исходный учебный репозиторий
 
-MIT License
-
+https://github.com/Toxap/pem08

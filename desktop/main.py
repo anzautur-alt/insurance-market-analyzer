@@ -1,5 +1,5 @@
 """
-Мониторинг конкурентов - Desktop приложение на PyQt6
+AI Insurance Market Analyzer — desktop (PyQt6)
 """
 import sys
 import os
@@ -121,6 +121,83 @@ class DropZone(QFrame):
         self.hint_label.setText("PNG, JPG, GIF, WEBP до 10MB")
 
 
+def _format_money(value) -> str:
+    if value is None:
+        return "не указано"
+    return f"{value} ₽"
+
+
+def _format_conditions_text(data: dict, heading: str | None = None) -> str:
+    """Текстовое представление general_conditions или тарифа."""
+    lines: list[str] = []
+    if heading:
+        lines.append(heading)
+    lines.append(f"  Годовая премия: {_format_money(data.get('annual_premium'))}")
+    coverage = data.get("coverage") or []
+    if coverage:
+        cov_parts = []
+        for c in coverage:
+            obj = c.get("object") or "—"
+            amount = c.get("insured_amount")
+            cov_parts.append(
+                f"{obj}: {_format_money(amount) if amount is not None else 'не указано'}"
+            )
+        lines.append("  Покрытие: " + "; ".join(cov_parts))
+    else:
+        lines.append("  Покрытие: —")
+    risks = data.get("covered_risks") or []
+    lines.append("  Риски: " + (", ".join(risks) if risks else "—"))
+    options = data.get("additional_options") or []
+    if options:
+        opt_parts = [f"{o.get('name', '')} ({o.get('status', 'unknown')})" for o in options]
+        lines.append("  Опции: " + "; ".join(opt_parts))
+    else:
+        lines.append("  Опции: —")
+    limitations = data.get("limitations") or []
+    lines.append("  Ограничения: " + (", ".join(limitations) if limitations else "—"))
+    lines.append(f"  Франшиза: {_format_money(data.get('deductible'))}")
+    return "\n".join(lines)
+
+
+def _product_details_blocks(product_details: dict | None) -> list[QFrame]:
+    """Блоки «Общие условия» и «Тарифы» для панели результатов."""
+    if not product_details:
+        return []
+    blocks: list[QFrame] = []
+    gc = product_details.get("general_conditions")
+    if gc:
+        frame = QFrame()
+        frame.setObjectName("resultBlock")
+        layout = QVBoxLayout(frame)
+        title = QLabel("📋 Общие условия")
+        title.setObjectName("sectionTitle")
+        body = QLabel(_format_conditions_text(gc))
+        body.setWordWrap(True)
+        body.setStyleSheet("color: #94a3b8; font-family: Consolas, monospace; white-space: pre-wrap;")
+        layout.addWidget(title)
+        layout.addWidget(body)
+        blocks.append(frame)
+    tariffs = product_details.get("tariffs") or []
+    if tariffs:
+        frame = QFrame()
+        frame.setObjectName("resultBlock")
+        layout = QVBoxLayout(frame)
+        title = QLabel("📋 Тарифы")
+        title.setObjectName("sectionTitle")
+        layout.addWidget(title)
+        for t in tariffs:
+            name = t.get("tariff_name")
+            heading = f"▸ {name}" if name else "▸ не указано"
+            tariff_label = QLabel(_format_conditions_text(t, heading))
+            tariff_label.setWordWrap(True)
+            tariff_label.setStyleSheet(
+                "color: #94a3b8; font-family: Consolas, monospace; white-space: pre-wrap; margin-bottom: 8px;"
+            )
+            layout.addWidget(tariff_label)
+        blocks.append(frame)
+    return blocks
+
+
 class ResultBlock(QFrame):
     """Блок результата анализа"""
     def __init__(self, title: str, items: list, icon: str = "→"):
@@ -146,7 +223,7 @@ class MainWindow(QMainWindow):
     
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Мониторинг конкурентов | AI Ассистент")
+        self.setWindowTitle("AI Insurance Market Analyzer")
         self.setMinimumSize(1200, 800)
         self.resize(1400, 900)
         
@@ -185,7 +262,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
         
         # Logo
-        logo = QLabel("⚡ CompetitorAI")
+        logo = QLabel("⚡ Insurance Analyzer")
         logo.setObjectName("logo")
         layout.addWidget(logo)
         
@@ -234,7 +311,7 @@ class MainWindow(QMainWindow):
         header_layout = QVBoxLayout(header)
         header_layout.setContentsMargins(0, 0, 0, 24)
         
-        title = QLabel("Мониторинг конкурентов")
+        title = QLabel("AI Insurance Market Analyzer")
         title.setObjectName("title")
         
         subtitle = QLabel("AI-ассистент для анализа конкурентной среды")
@@ -482,6 +559,11 @@ class MainWindow(QMainWindow):
     
     def show_results(self, analysis: dict, result_type: str = "text"):
         """Отображение результатов анализа"""
+        if analysis.get("visual_style_criteria") is not None:
+            result_type = "image"
+        elif result_type == "parse" and analysis.get("summary") is not None:
+            result_type = "text"
+
         # Очищаем предыдущие результаты
         while self.results_layout.count():
             child = self.results_layout.takeAt(0)
@@ -494,6 +576,21 @@ class MainWindow(QMainWindow):
         title.setStyleSheet("font-size: 18px; margin-bottom: 16px;")
         self.results_layout.addWidget(title)
         
+        meta_parts = [
+            analysis.get("company_name"),
+            analysis.get("product_name"),
+            analysis.get("property_type"),
+        ]
+        meta = " · ".join([p for p in meta_parts if p])
+        if meta:
+            meta_label = QLabel(meta)
+            meta_label.setWordWrap(True)
+            meta_label.setStyleSheet("color: #94a3b8; margin-bottom: 12px;")
+            self.results_layout.addWidget(meta_label)
+
+        for block in _product_details_blocks(analysis.get("product_details")):
+            self.results_layout.addWidget(block)
+
         if result_type == "text" or result_type == "parse":
             # Сильные стороны
             if analysis.get("strengths"):
@@ -552,8 +649,13 @@ class MainWindow(QMainWindow):
                 self.results_layout.addWidget(desc_frame)
             
             # Оценка стиля
+            if analysis.get("missing_information"):
+                block = ResultBlock("ℹ️ Недостающая информация", analysis["missing_information"])
+                self.results_layout.addWidget(block)
+
             if "visual_style_score" in analysis:
                 score = analysis["visual_style_score"]
+                score_display = "н/д" if score is None else f"{score}/10"
                 score_frame = QFrame()
                 score_frame.setObjectName("resultBlock")
                 score_layout = QVBoxLayout(score_frame)
@@ -561,7 +663,7 @@ class MainWindow(QMainWindow):
                 score_title = QLabel("⭐ Оценка визуального стиля")
                 score_title.setObjectName("sectionTitle")
                 
-                score_value = QLabel(f"{score}/10")
+                score_value = QLabel(score_display)
                 score_value.setStyleSheet("font-size: 32px; font-weight: bold; color: #22d3ee;")
                 
                 if analysis.get("visual_style_analysis"):

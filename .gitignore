@@ -8,6 +8,20 @@ venv/
 ENV/
 env/
 
+# Secrets
+.env
+.env.*
+
+# Локальная история и учебные материалы (не публиковать)
+history.json
+data/
+docs/task_reports/backups/
+docs/task_reports/results/
+
+# PyInstaller (desktop)
+desktop/build/
+desktop/dist/
+
 # IDE
 .idea/
 .vscode/

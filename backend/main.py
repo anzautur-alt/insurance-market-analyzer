@@ -19,9 +19,12 @@ from backend.models.schemas import (
     ParseDemoRequest,
     ParseDemoResponse,
     ParsedContent,
-    HistoryResponse
+    HistoryResponse,
+    analysis_response_summary,
 )
 from backend.services.openai_service import openai_service
+from backend.competitor_sites import list_competitor_urls
+from backend.prompts.loader import PROMPTS_VERSION
 from backend.services.parser_service import parser_service
 from backend.services.history_service import history_service
 
@@ -133,7 +136,7 @@ async def analyze_text(request: TextAnalysisRequest):
         history_service.add_entry(
             request_type="text",
             request_summary=request.text[:100] + "..." if len(request.text) > 100 else request.text,
-            response_summary=analysis.summary
+            response_summary=analysis_response_summary(analysis),
         )
         
         logger.info("  ✅ УСПЕХ: Анализ текста завершён")
@@ -199,7 +202,7 @@ async def analyze_image(file: UploadFile = File(...)):
         history_service.add_entry(
             request_type="image",
             request_summary=f"Изображение: {file.filename}",
-            response_summary=analysis.description[:200] if analysis.description else "Анализ изображения"
+            response_summary=analysis_response_summary(analysis)
         )
         
         logger.info("  ✅ УСПЕХ: Анализ изображения завершён")
@@ -288,7 +291,7 @@ async def parse_demo(request: ParseDemoRequest):
         history_service.add_entry(
             request_type="parse",
             request_summary=f"URL: {request.url}",
-            response_summary=analysis.summary[:100] if analysis.summary else f"Title: {title or 'N/A'}"
+            response_summary=analysis_response_summary(analysis)
         )
         
         total_elapsed = time.time() - total_start
@@ -342,7 +345,17 @@ async def health_check():
     return {
         "status": "healthy",
         "service": "Competitor Monitor",
-        "version": "1.0.0"
+        "version": "1.0.0",
+        "prompts_version": PROMPTS_VERSION,
+    }
+
+
+@app.get("/competitor_sites")
+async def competitor_sites():
+    """URL продуктовых страниц конкурентов (квартира и дом)."""
+    return {
+        "flat": list_competitor_urls("flat"),
+        "house": list_competitor_urls("house"),
     }
 
 
